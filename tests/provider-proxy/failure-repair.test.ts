@@ -97,7 +97,7 @@ for (const connection of connections) test(`${connection.harness} provider rejec
   expect(commands.slice(commandStart)).toContain("agent-profile connection-save");
   expect(commands.slice(commandStart)).not.toContain("agent-profile operation-start");
   fixture.setFault(connection.id, "none");
-  const saved = await testAndSaveProfileInDashboard(smoke, `${connection.harness} repaired profile`);
+  const saved = await testAndSaveProfileInDashboard(smoke, `${connection.harness}_repaired_profile`);
   await fixture.flush();
   expect(saved.profile.connection_id).toBe(connection.id);
   const testRequests = fixture.requests(connection.id) - previousRequests;

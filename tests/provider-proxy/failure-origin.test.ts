@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { bootSmoke, evidencePath, gotoReady, mc, MC_BIN, seedProject, teardown, type Smoke } from "../../dashboard/smoke/harness";
 import { createFailureRepairFixture, type ProviderFault } from "./failure-repair-fixture";
 import { runNativeHarness } from "./native-harness";
-import { dashboardState, installFixtureRunner, recordFixtureAvailability, refreshDashboard, retainDashboardEvidence, testAndSaveProfileInDashboard } from "./dashboard-assertions";
+import { dashboardState, installFixtureRunner, openIssueDetails, recordFixtureAvailability, refreshDashboard, retainDashboardEvidence, testAndSaveProfileInDashboard } from "./dashboard-assertions";
 
 const image = process.env.CULLER_PROXY_TEST_IMAGE ?? process.env.MC_BOUNDARY_IMAGE;
 if (!image) throw new Error("Set CULLER_PROXY_TEST_IMAGE to the image with the pinned release harnesses.");
@@ -52,9 +52,8 @@ beforeAll(async () => {
   for (const connection of connections) {
     await modelPanel();
     await smoke.page.getByTestId("profile-create").click();
-    await smoke.page.getByTestId("profile-use-existing").click();
-    await smoke.page.getByTestId("profile-connection_id").selectOption(connection.id);
-    const name = `${connection.harness} origin profile`;
+    await smoke.page.getByTestId(`profile-saved-${connection.id}`).click();
+    const name = `${connection.harness}_origin_profile`;
     const saved = await testAndSaveProfileInDashboard(smoke, name);
     await fixture.flush();
     const observation = fixture.observations().findLast(row => row.profile_id === saved.profile.id && row.origin === "provider");
@@ -103,18 +102,15 @@ for (const connection of connections) for (const fault of cases) test(`${connect
   expect(currentAccount.failure_count).toBe(account.failure_count);
   expect(currentAccount.verified_at).toBe(account.verified_at);
   expect(state.status.conditions.filter((row: any) => row.connection_id === connection.id).some((row: any) => ["Reconnect", "Replace API key", "Review account allowance"].includes(row.action))).toBe(false);
+  const condition = state.status.conditions.find((row: any) => row.profile_id === profile.id);
   if (fault.origin === "provider") {
-    const condition = state.status.conditions.find((row: any) => row.profile_id === profile.id);
     expect(condition?.state).toBe("retry_wait");
     expect(condition?.http_status).toBe(fault.status);
     expect(evidence.filter(row => row.origin === "proxy_limit").every(row => row.provider_sent === false)).toBe(true);
   } else {
     expect(state.status.conditions.some((row: any) => row.origin === fault.origin && row.connection_id === connection.id)).toBe(true);
   }
-  await refreshDashboard(smoke);
-  await smoke.page.getByTestId("system-notices").getByRole("button", { name: /^(Review issues|View details)$/ }).click();
-  const issue = smoke.page.getByRole("dialog", { name: "Issue details", exact: true });
-  await issue.waitFor();
+  const issue = await openIssueDetails(smoke, condition?.id);
   const visible = await issue.innerText();
   expect(visible).toMatch(fault.origin === "provider" ? /Connection interrupted|Retry pending/
     : fault.origin === "credential_store" ? /Unlock the login Keychain/ : /repair host provider access/);

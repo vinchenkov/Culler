@@ -43,21 +43,36 @@ export async function refreshDashboard(smoke: Smoke) {
   await (await response).finished();
 }
 
+// No role uses the test connections. System health lists them under unused connections.
+async function unusedConnection(smoke: Smoke, conditionID: string) {
+  const { page } = smoke;
+  await page.getByTestId("tab-configs").click();
+  await page.getByTestId("configs-pane").waitFor();
+  await page.getByTestId("config-nav-system").click();
+  if (!await page.locator("#system-connection-more").evaluate(node => (node as HTMLDetailsElement).open)) {
+    await page.locator("#system-connection-summary").click();
+  }
+  return page.locator(`#system-connection-rest [data-condition-id="${conditionID}"]`);
+}
+
+export async function openIssueDetails(smoke: Smoke, modelConditionID?: string) {
+  await refreshDashboard(smoke);
+  if (modelConditionID) {
+    const row = await unusedConnection(smoke, modelConditionID);
+    await row.getByRole("button", { name: /^View details for/ }).click();
+  } else {
+    await smoke.page.getByTestId("system-notices").getByRole("button", { name: /^(Review issues|View details)$/ }).click();
+  }
+  const issue = smoke.page.getByRole("dialog", { name: "Issue details", exact: true });
+  await issue.waitFor();
+  return issue;
+}
+
 export async function replaceKeyInDashboard(smoke: Smoke, connection: string, key: string, accepted = true) {
   const { page } = smoke;
   await refreshDashboard(smoke);
-  const notice = page.getByTestId("system-notices");
-  const conditionID = `connection:${connection}:connection_access:`;
-  await page.waitForFunction(id => {
-    const notice = document.querySelector('[data-testid="system-notices"]');
-    return notice?.querySelector(`[data-condition-id="${id}"]`) || Array.from(notice?.querySelectorAll("button") ?? []).some(button => button.textContent === "Review issues");
-  }, conditionID);
-  const direct = notice.locator(`[data-condition-id="${conditionID}"]`).getByRole("button", { name: "Replace API key", exact: true });
-  if (await direct.count()) await direct.click();
-  else {
-    await notice.getByRole("button", { name: "Review issues", exact: true }).click();
-    await page.locator(`article[data-condition-id="${conditionID}"]:visible`).getByRole("button", { name: "Replace API key", exact: true }).click();
-  }
+  const row = await unusedConnection(smoke, `connection:${connection}:connection_access:`);
+  await row.getByRole("button", { name: "Replace API key", exact: true }).click();
   const repair = page.getByTestId("profile-repair");
   await repair.waitFor();
   expect(await repair.getByRole("button", { name: "Authorize", exact: true }).count()).toBe(0);
