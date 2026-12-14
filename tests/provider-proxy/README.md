@@ -40,10 +40,16 @@ The test verifies these results:
 - The harness sends only its Culler token to the synthetic endpoint.
 - Preliminary text arrives before the response completes.
 - A shell command executes and produces its expected artifact.
-- A deliberately echoed Culler token disappears from the retained native session.
+- The trace copy hides the Culler token. The original session keeps the tool result.
 - A second turn retains the same native session and prior response.
 - Concurrent conversations retain separate context.
 - A local authentication refusal retains its host request identifier without a retry.
+
+The Codex test also resumes the [session from Codex 0.167.2](testdata/codex-0.167.2.jsonl).
+The fixture uses a synthetic session without the default instructions or proxy credentials.
+The test first resumes the session after a complete turn.
+It then resumes a separate copy after an interruption in the second turn.
+Both cases check the previous reply and tool result.
 
 `leak-controls.ts` proves that each leak detector rejects a deliberate leak.
 The test then removes the leak and requires the detector to pass.

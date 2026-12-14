@@ -37,6 +37,7 @@ interface Scenario {
   responseOpen: boolean;
   release?: () => void;
   rejectedRequest?: string;
+  saved?: "complete" | "interrupted";
 }
 const states = new Map<string, Scenario>();
 try {
@@ -83,7 +84,13 @@ try {
         failures.push("The harness lost or mixed its native conversation context.");
         return new Response("The conversation context is invalid.", { status: 400 });
       }
-      const final = state.requests > 1;
+      if (state.saved && (!input.includes("CULLER_SAVED_REPLY") ||
+          !body.input.some((item: any) => item.type === "function_call_output" && item.output === "CULLER_SAVED_TOOL") ||
+          input.includes("CULLER_INTERRUPTED_TURN") !== (state.saved === "interrupted"))) {
+        failures.push("Codex lost the saved conversation context.");
+        return new Response("The saved context is invalid.", { status: 400 });
+      }
+      const final = state.saved !== undefined || state.requests > 1;
       const tool = harness === "codex" ? body.tools.find((item: any) => ["exec_command", "shell", "shell_command"].includes(item.name))
         : body.tools.find((item: any) => item.name === "Bash");
       if (!final && !tool) throw new Error("The harness supplied no shell tool.");
@@ -136,11 +143,12 @@ try {
   });
   const host = process.platform === "darwin" ? "host.docker.internal" : "127.0.0.1";
   const address = `https://${host}:${server.port}`;
-  async function scenario(label: string, rejected = false) {
-    const state: Scenario = { label, token: "culler_proxy_" + randomBytes(32).toString("base64url"), requests: 0, preliminaryObserved: false, responseOpen: false };
+  async function scenario(label: string, options: { rejected?: boolean; saved?: Scenario["saved"] } = {}) {
+    const { rejected, saved } = options;
+    const state: Scenario = { label, saved, token: "culler_proxy_" + randomBytes(32).toString("base64url"), requests: 0, preliminaryObserved: false, responseOpen: false };
     if (rejected) state.rejectedRequest = randomUUID();
     states.set(state.token, state);
-    const work = join(root, label);
+    const work = join(root, saved ?? label);
     await mkdir(work, { mode: 0o777 });
     for (const part of ["session", "workspace"]) { await mkdir(join(work, part), { mode: 0o777 }); await chmod(join(work, part), 0o777); }
     async function turn(native?: string) {
@@ -172,6 +180,26 @@ try {
         }
       }
       return result.nativeReference;
+    }
+    if (saved) {
+      // The second turn ends after the user message. The first turn includes a tool result.
+      const fixture = await readFile(join(import.meta.dir, "testdata/codex-0.167.2.jsonl"), "utf8");
+      const lines = fixture.trimEnd().split("\n");
+      const { id, timestamp } = JSON.parse(lines[0]).payload;
+      const end = lines.findIndex(line => JSON.parse(line).payload.type === "task_complete");
+      if (end < 0) throw new Error("The Codex fixture lacks a complete turn.");
+      const previous = saved === "complete" ? lines.slice(0, end + 1).join("\n") + "\n" : fixture;
+      const directory = join(work, "session", ...timestamp.slice(0, 10).split("-"));
+      await mkdir(directory, { recursive: true, mode: 0o777 });
+      const file = join(directory, `rollout-${timestamp.slice(0, 19).replaceAll(":", "-")}-${id}.jsonl`);
+      await writeFile(file, previous);
+      await chmod(file, 0o666);
+      if (await turn(id) !== id || state.requests !== 1) throw new Error("Codex did not resume the saved session.");
+      const current = await readFile(file, "utf8");
+      if (!current.startsWith(previous) || !current.slice(previous.length).includes(finalText)) {
+        throw new Error("Codex did not append the reply to the saved session.");
+      }
+      return id;
     }
     const native = await turn();
     if (rejected) {
@@ -208,11 +236,16 @@ try {
     if (next !== native || state.requests !== 3) throw new Error("The resumed turn changed its native context or request count.");
     return native;
   }
-  const sessions = await Promise.all(["PRIVATE_CONVERSATION_A", "PRIVATE_CONVERSATION_B"].map(scenario));
+  const sessions = await Promise.all(["PRIVATE_CONVERSATION_A", "PRIVATE_CONVERSATION_B"].map(label => scenario(label)));
   if (sessions[0] === sessions[1]) throw new Error("The concurrent conversations share a native session.");
-  await scenario("PRIVATE_REJECTED_CONVERSATION", true);
+  if (harness === "codex") {
+    await scenario("PRIVATE_CONVERSATION_A", { saved: "complete" });
+    await scenario("PRIVATE_CONVERSATION_A", { saved: "interrupted" });
+  }
+  await scenario("PRIVATE_REJECTED_CONVERSATION", { rejected: true });
   if (failures.length) throw new Error(failures.join("\n"));
-  console.log(JSON.stringify({ result: "CULLER_HARNESS_PROXY_OK", harness, authMode, versions: pins, requests: 7,
+  const requests = [...states.values()].reduce((sum, state) => sum + state.requests, 0);
+  console.log(JSON.stringify({ result: "CULLER_HARNESS_PROXY_OK", harness, authMode, versions: pins, requests,
     tls: true, preliminary_before_completion: true, native_resume: true, isolated_conversations: true,
     proxy_rejection_correlation: true, original_session_preservation: true, trace_token_redaction: true,
     container_variable_in_command: true }));

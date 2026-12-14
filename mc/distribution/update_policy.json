@@ -1,5 +1,7 @@
 {
   "test_releases": false,
   "minimum_version": "0.1.0",
-  "accepted": {}
+  "accepted": {
+    "codex": ["0.167.2"]
+  }
 }

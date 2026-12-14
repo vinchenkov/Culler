@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	operatorconfig "mc/config"
+	"mc/deployment"
 )
 
 // A separate image permits checks without replacement of the deployed image.
@@ -110,7 +111,7 @@ func TestProductionImageCarriesPinnedRealAdapterRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect production adapter runtime: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "0.167.2") || !strings.Contains(out, "0.3.322") {
+	if !strings.Contains(out, "codex-cli "+deployment.CodexClientVersion+"\n") || !strings.Contains(out, "0.3.322") {
 		t.Fatalf("production adapter runtime is not pinned:\n%s", out)
 	}
 }
@@ -121,41 +122,36 @@ func TestProductionCodexShippedArgvIsAcceptedByThePinnedBinary(t *testing.T) {
 
 	runnerSrc := stageRunnerSource(t)
 
-	// probe runs the shipped argv — optionally with one extra config key spliced
-	// in — against the real pinned codex, and returns what codex said about it.
 	probe := func(extra string) string {
 		t.Helper()
 		script := `import { codexArgv } from "/app/src/agent-runner/adapters/codex.ts";
+import { codexProviderArgs } from "/app/src/agent-runner/adapters/provider-access.ts";
 const argv = codexArgv("fresh");
+argv.splice(argv.length - 1, 0, ...codexProviderArgs({ url: "https://127.0.0.1:1" }));
 const extra = ` + strconv.Quote(extra) + `;
-// Splice before the trailing "-" prompt sentinel, which must stay last.
 if (extra !== "") argv.splice(argv.length - 1, 0, "--config", extra);
 const p = Bun.spawnSync(argv, {
   stdin: new TextEncoder().encode("noop"), stdout: "pipe", stderr: "pipe", timeout: 20_000,
 });
 console.log(new TextDecoder().decode(p.stdout) + new TextDecoder().decode(p.stderr));`
-		out, _ := dockerRun(t, "--user", "10002:10002",
+		out, err := dockerRun(t, "--user", "10002:10002", "-e", "CULLER_PROXY_TOKEN=synthetic",
 			"-v", runnerSrc+":/app/src:ro", prodImage, "bun", "-e", script)
+		if err != nil {
+			t.Fatalf("The Codex probe failed: %v\n%s", err, out)
+		}
 		return out
 	}
 
-	// The shipped argv must survive config parsing. It cannot reach a model here
-	// (dockerRun forces --network none and no auth is mounted) and does not need
-	// to: --strict-config rejects long before any of that. Codex retries the
-	// network until the probe time limit, so a started thread proves acceptance.
+	// Codex must start a thread before the offline request fails.
 	if out := probe(""); !strings.Contains(out, `"type":"thread.started"`) ||
 		strings.Contains(out, "unknown configuration field") ||
 		strings.Contains(out, "Error loading config") {
 		t.Fatalf("the pinned codex rejected the shipped adapter argv:\n%s", out)
 	}
 
-	// The control, load-bearing rather than decorative: if codex ever stopped
-	// phrasing config errors the way the arm above matches on, that arm would
-	// pass while proving nothing at all. A key we KNOW is bogus must still fail.
 	if out := probe(`shell_environment_policy.exclude_patterns=["*TOKEN*"]`); !strings.Contains(
 		out, "unknown configuration field") {
-		t.Fatalf("a known-bogus config key was NOT refused, so the acceptance arm "+
-			"above proves nothing about --strict-config:\n%s", out)
+		t.Fatalf("Codex did not reject an unknown configuration field:\n%s", out)
 	}
 }
 

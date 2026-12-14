@@ -28,6 +28,19 @@ func TestUpdatePolicyAcceptsSkippedReleasesWithSameFormats(t *testing.T) {
 	}
 }
 
+func TestUpdatePolicyAcceptsPreviousCodexSessions(t *testing.T) {
+	previous := policyFixture(t)
+	previous.Update.Formats["codex"] = "0.167.2"
+	previous.Update.Accepted["codex"] = []string{"0.167.2"}
+	candidate := policyFixture(t)
+	candidate.Commit = strings.Repeat("e", 40)
+	candidate.Sequence++
+	candidate.Version = "1.3.0"
+	if err := ValidateUpdateSource(candidate, previous); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUpdatePolicyRequiresANewVersionForADifferentCommit(t *testing.T) {
 	previous := policyFixture(t)
 	candidate := policyFixture(t)
