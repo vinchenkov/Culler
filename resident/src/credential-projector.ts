@@ -146,10 +146,14 @@ export function startCredentialProjector(deps: CredentialProjectorDeps, configur
     if (grants.has(key)) throw new Error("The container launch already has provider access.");
     const openCodeModel = row.opencode?.models.find(model => model.id === launch.model);
     if (row.opencode && !openCodeModel) throw new Error(openCodeRefusals[1]);
+    // Codex requests the model list at startup. A model test needs its full request limit for the selected model.
+    const operations = row.opencode ? ["model"] : purpose === "model_list" ? ["models"]
+      : row.channel === "claude" ? ["model", "count", "models"]
+      : maxRequests === undefined ? ["model", "compact", "models"] : ["model", "compact"];
     const authorization = proxy.issue({
       requireLiveness: managed, runId: launch.runId, launchId: launch.launchId, connection: row.credential, route: openCodeModel ? openCodeRoute(row.credential, openCodeModel).key : row.credential,
       models: purpose === "model_list" ? [] : [launch.model],
-      operations: row.opencode ? ["model"] : purpose === "model_list" ? ["models"] : row.channel === "codex" ? ["model", "compact", "models"] : ["model", "count", "models"],
+      operations,
       expiresAt: launch.expiresAt, ...(purpose === "model_list" || !launch.profileRevision ? {} : { profileId: profile, profileRevision: launch.profileRevision }), attemptId: launch.attemptId,
       limits: { maxBodyBytes: 16 * 1024 * 1024, maxDurationMs: 15 * 60_000, maxConcurrent: 8, requestsPerMinute: 120,
         ...(maxRequests === undefined ? {} : { maxRequests }) },

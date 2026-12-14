@@ -152,7 +152,7 @@ test("connection revocation removes only that connection's launch authority", as
   expect(f.reads).toEqual([]);
 });
 
-test("a trusted test transport receives host credentials after the actual proxy validates the launch", async () => {
+test("the proxy reserves the Codex model test request for the selected model", async () => {
   const destinations: string[] = [];
   const handle = startCredentialProjector({ tls, credentials: {
     credential: async () => ({ headers: { authorization: "Bearer synthetic-host-key" }, authorizationRevision: "revision", credentialRef: "ref" }),
@@ -164,11 +164,22 @@ test("a trusted test transport receives host credentials after the actual proxy 
   }) as typeof fetch }, { "connection:test-connection": row });
   cleanup.push(handle.stop);
   const config = access(handle.authorizeConnection(row.credential, "profile", launch(), 1));
+  async function listModels(config: ReturnType<typeof access>) {
+    const url = new URL("/models", config.url);
+    url.hostname = "127.0.0.1";
+    const response = await fetch(url, { headers: { authorization: `Bearer ${config.token}` }, tls: { ca: tls.ca } });
+    await response.text();
+    return response.status;
+  }
+  expect(await listModels(config)).toBe(403);
   expect((await request(config, "other-model")).status).toBe(403);
   expect(destinations).toEqual([]);
   expect((await request(config)).body).toEqual({ accepted: true });
   expect(destinations).toEqual(["https://provider.invalid/v1/responses"]);
   expect(handle.status("run-1", "launch-1")).toEqual({ providerRequests: 1 });
+  const list = access(handle.authorizeConnection(row.credential, "model-list", launch("list", "list"), 1, "model_list"));
+  expect(await listModels(list)).toBe(200);
+  expect(destinations).toEqual(["https://provider.invalid/v1/responses", "https://provider.invalid/v1/models"]);
 });
 
 
