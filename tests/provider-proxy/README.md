@@ -45,11 +45,14 @@ The test verifies these results:
 - Concurrent conversations retain separate context.
 - A local authentication refusal retains its host request identifier without a retry.
 
-The Codex test also resumes the [session from Codex 0.167.2](testdata/codex-0.167.2.jsonl).
-The fixture uses a synthetic session without the default instructions or proxy credentials.
-The test first resumes the session after a complete turn.
-It then resumes a separate copy after an interruption in the second turn.
-Both cases check the previous reply and tool result.
+The tests also resume two saved sessions.
+Claude Code 2.1.322 produced the [Claude session](testdata/claude-0.3.322.jsonl) with the Claude Agent software development kit version 0.3.322.
+Codex 0.167.2 produced the [Codex session](testdata/codex-0.167.2.jsonl).
+Each fixture contains a synthetic conversation without the default instructions or proxy credentials.
+
+Each test resumes one copy after a complete turn and another after an interruption in the second turn.
+The request must include the previous reply and tool result.
+The harness must append the new reply to the same session.
 
 `leak-controls.ts` proves that each leak detector rejects a deliberate leak.
 The test then removes the leak and requires the detector to pass.

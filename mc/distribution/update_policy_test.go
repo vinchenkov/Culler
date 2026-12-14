@@ -28,8 +28,10 @@ func TestUpdatePolicyAcceptsSkippedReleasesWithSameFormats(t *testing.T) {
 	}
 }
 
-func TestUpdatePolicyAcceptsPreviousCodexSessions(t *testing.T) {
+func TestUpdatePolicyAcceptsPreviousClaudeAndCodexSessions(t *testing.T) {
 	previous := policyFixture(t)
+	previous.Update.Formats["claude"] = "0.3.322"
+	previous.Update.Accepted["claude"] = []string{"0.3.322"}
 	previous.Update.Formats["codex"] = "0.167.2"
 	previous.Update.Accepted["codex"] = []string{"0.167.2"}
 	candidate := policyFixture(t)

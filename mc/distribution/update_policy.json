@@ -2,6 +2,7 @@
   "test_releases": false,
   "minimum_version": "0.1.0",
   "accepted": {
+    "claude": ["0.3.322"],
     "codex": ["0.167.2"]
   }
 }

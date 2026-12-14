@@ -104,14 +104,15 @@ exec node -e 'process.setgid(10001); process.setuid(10001); const result = requi
 
 func TestProductionImageCarriesPinnedRealAdapterRuntime(t *testing.T) {
 	requireProdImage(t)
-	out, err := dockerRun(t, prodImage, "sh", "-c",
+	out, err := dockerRun(t, prodImage, "sh", "-ec",
 		"/app/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex --version; "+
-			"test -f /app/node_modules/@anthropic-ai/claude-agent-sdk/package.json; "+
-			"bun -e 'const p=require(\"/app/node_modules/@anthropic-ai/claude-agent-sdk/package.json\"); console.log(p.version)'")
+			"bun -e 'console.log(require(\"/app/node_modules/@anthropic-ai/claude-agent-sdk/package.json\").version)'; "+
+			"/app/node_modules/@anthropic-ai/claude-agent-sdk-linux-arm64/claude --version")
 	if err != nil {
 		t.Fatalf("inspect production adapter runtime: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "codex-cli "+deployment.CodexClientVersion+"\n") || !strings.Contains(out, "0.3.322") {
+	want := "codex-cli " + deployment.CodexClientVersion + "\n0.3.347\n2.1.347 (Claude Code)"
+	if strings.TrimSpace(out) != want {
 		t.Fatalf("production adapter runtime is not pinned:\n%s", out)
 	}
 }

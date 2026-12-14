@@ -39,6 +39,34 @@ interface Scenario {
   rejectedRequest?: string;
   saved?: "complete" | "interrupted";
 }
+
+async function stageSavedSession(root: string, saved: NonNullable<Scenario["saved"]>) {
+  const codex = harness === "codex";
+  const name = codex ? "codex-0.167.2.jsonl" : "claude-0.3.322.jsonl";
+  const fixture = await readFile(join(import.meta.dir, "testdata", name), "utf8");
+  const lines = fixture.trimEnd().split("\n");
+  const first = JSON.parse(lines[0]);
+  const end = lines.findIndex(line => {
+    const entry = JSON.parse(line);
+    return codex ? entry.payload.type === "task_complete" : entry.message?.stop_reason === "end_turn";
+  });
+  if (end < 0) throw new Error(`The ${harness} fixture lacks a complete turn.`);
+  // The second turn ends after the user message.
+  const previous = saved === "complete" ? lines.slice(0, end + 1).join("\n") + "\n" : fixture;
+  if (!codex) {
+    const file = join(root, "native.jsonl");
+    await writeFile(file, previous, { mode: 0o600 });
+    return { file, previous, id: first.sessionId };
+  }
+  const { id, timestamp } = first.payload;
+  const directory = join(root, ...timestamp.slice(0, 10).split("-"));
+  await mkdir(directory, { recursive: true, mode: 0o777 });
+  const file = join(directory, `rollout-${timestamp.slice(0, 19).replaceAll(":", "-")}-${id}.jsonl`);
+  await writeFile(file, previous);
+  await chmod(file, 0o666);
+  return { file, previous, id };
+}
+
 const states = new Map<string, Scenario>();
 try {
   const stage = join(root, "runtime");
@@ -84,11 +112,16 @@ try {
         failures.push("The harness lost or mixed its native conversation context.");
         return new Response("The conversation context is invalid.", { status: 400 });
       }
-      if (state.saved && (!input.includes("CULLER_SAVED_REPLY") ||
-          !body.input.some((item: any) => item.type === "function_call_output" && item.output === "CULLER_SAVED_TOOL") ||
-          input.includes("CULLER_INTERRUPTED_TURN") !== (state.saved === "interrupted"))) {
-        failures.push("Codex lost the saved conversation context.");
-        return new Response("The saved context is invalid.", { status: 400 });
+      if (state.saved) {
+        const hasToolResult = harness === "codex"
+          ? body.input.some((item: any) => item.type === "function_call_output" && item.output === "CULLER_SAVED_TOOL")
+          : body.messages.some((message: any) => Array.isArray(message.content) && message.content.some((item: any) =>
+            item.type === "tool_result" && item.content === "CULLER_SAVED_TOOL"));
+        if (!hasToolResult || !input.includes("CULLER_SAVED_REPLY") ||
+            input.includes("CULLER_INTERRUPTED_TURN") !== (state.saved === "interrupted")) {
+          failures.push(`The ${harness} harness lost the saved conversation context.`);
+          return new Response("The saved context is invalid.", { status: 400 });
+        }
       }
       const final = state.saved !== undefined || state.requests > 1;
       const tool = harness === "codex" ? body.tools.find((item: any) => ["exec_command", "shell", "shell_command"].includes(item.name))
@@ -182,22 +215,11 @@ try {
       return result.nativeReference;
     }
     if (saved) {
-      // The second turn ends after the user message. The first turn includes a tool result.
-      const fixture = await readFile(join(import.meta.dir, "testdata/codex-0.167.2.jsonl"), "utf8");
-      const lines = fixture.trimEnd().split("\n");
-      const { id, timestamp } = JSON.parse(lines[0]).payload;
-      const end = lines.findIndex(line => JSON.parse(line).payload.type === "task_complete");
-      if (end < 0) throw new Error("The Codex fixture lacks a complete turn.");
-      const previous = saved === "complete" ? lines.slice(0, end + 1).join("\n") + "\n" : fixture;
-      const directory = join(work, "session", ...timestamp.slice(0, 10).split("-"));
-      await mkdir(directory, { recursive: true, mode: 0o777 });
-      const file = join(directory, `rollout-${timestamp.slice(0, 19).replaceAll(":", "-")}-${id}.jsonl`);
-      await writeFile(file, previous);
-      await chmod(file, 0o666);
-      if (await turn(id) !== id || state.requests !== 1) throw new Error("Codex did not resume the saved session.");
+      const { file, previous, id } = await stageSavedSession(join(work, "session"), saved);
+      if (await turn(id) !== id || state.requests !== 1) throw new Error(`The ${harness} harness did not resume the saved session.`);
       const current = await readFile(file, "utf8");
       if (!current.startsWith(previous) || !current.slice(previous.length).includes(finalText)) {
-        throw new Error("Codex did not append the reply to the saved session.");
+        throw new Error(`The ${harness} harness did not append the reply to the saved session.`);
       }
       return id;
     }
@@ -238,10 +260,8 @@ try {
   }
   const sessions = await Promise.all(["PRIVATE_CONVERSATION_A", "PRIVATE_CONVERSATION_B"].map(label => scenario(label)));
   if (sessions[0] === sessions[1]) throw new Error("The concurrent conversations share a native session.");
-  if (harness === "codex") {
-    await scenario("PRIVATE_CONVERSATION_A", { saved: "complete" });
-    await scenario("PRIVATE_CONVERSATION_A", { saved: "interrupted" });
-  }
+  await scenario("PRIVATE_CONVERSATION_A", { saved: "complete" });
+  await scenario("PRIVATE_CONVERSATION_A", { saved: "interrupted" });
   await scenario("PRIVATE_REJECTED_CONVERSATION", { rejected: true });
   if (failures.length) throw new Error(failures.join("\n"));
   const requests = [...states.values()].reduce((sum, state) => sum + state.requests, 0);
