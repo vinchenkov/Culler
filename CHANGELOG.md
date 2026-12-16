@@ -4,6 +4,30 @@ This file holds one section for each Culler version, from the newest version to 
 The release workflow copies the section of a new version into the description of its GitHub release.
 The [installation guide](INSTALL.md#versions) gives the version rules.
 
+## 0.1.3
+
+### Changes
+
+- Culler now uses Codex 0.177.4 and Claude Code 2.1.347.
+- A Codex model test reserves its requests for the selected model. The request for the model list at startup no longer counts against the test limit.
+- Culler can resume sessions from Codex 0.167.2 and Claude Code 2.1.322, even if a turn stopped before completion.
+
+### Known limits
+
+- Culler is in early access. A 0.x minor version can change the public interface.
+- Culler supports one operator on one Mac with Apple silicon. Culler requires Docker Desktop.
+- Agent containers have open internet access. They can reach services on the loopback address of your Mac. Culler services require a token or a secret path.
+
+### Database compatibility
+
+Culler 0.1.3 uses the same database schema as 0.1.2.
+Updates from 0.1.0 through 0.1.2 require no database conversion.
+
+### Update effects
+
+- `culler update` stops Culler and interrupts active runs. Interrupted work can require a retry.
+- The update keeps your configuration and credentials. It also keeps the database and all Project repositories and worktrees.
+
 ## 0.1.2
 
 ### Changes
